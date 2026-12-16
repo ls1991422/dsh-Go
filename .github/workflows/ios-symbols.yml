@@ -4,6 +4,7 @@ name: iOS symbols build
 #   - 未签名 IPA（供 Windows 上 Sideloadly 重签）
 #   - Dart 符号文件 app.ios-arm64.symbols（用于符号化 Runner-*.ips）
 # 放到 fork 的 .github/workflows/ios-symbols.yml 后手动触发。
+# runner 可在触发时覆盖（macos-26 / macos-15 / macos-14），以避开某个 label 的排队故障。
 
 on:
   workflow_dispatch:
@@ -12,16 +13,19 @@ on:
         description: "要构建的 git ref（留空 = 当前分支；填 v2.0.0 = 锁定 2.0.0 tag）"
         required: false
         default: ""
+      runner:
+        description: "runner label（默认 macos-26）"
+        required: false
+        default: "macos-26"
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner || 'macos-26' }}
     timeout-minutes: 90
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       FLUTTER_VERSION: 3.47.7
       FLUTTER_SHA256: dd9da574c3168460550117eb0e8dd0313ae934fabf64a82a6d557fff5fd1422e9
     steps:
@@ -30,8 +34,15 @@ jobs:
           ref: ${{ inputs.ref || github.ref }}
           persist-credentials: false
 
-      - name: Show the toolchain
+      - name: Pick an Xcode 26
         run: |
+          for d in /Applications/Xcode_26.6.app /Applications/Xcode_26*.app /Applications/Xcode.app; do
+            if [ -d "$d" ]; then
+              echo "DEVELOPER_DIR=$d/Contents/Developer" >> "$GITHUB_ENV"
+              echo "selected: $d"
+              break
+            fi
+          done
           sw_vers
           xcodebuild -version
           xcodebuild -showsdks | grep -i iphone
