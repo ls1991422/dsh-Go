@@ -756,52 +756,11 @@ PetFocus petFocusOf(HostRef host, String sessionId, ChatState s, RunActivity? ac
 /// What waits on the person across BOTH local and active remote hosts (with real
 /// host `eventId`s), falling back to [pendingInteractionsProvider] when only it
 /// is populated (e.g. unit/golden tests).
-final petPendingProvider = Provider<List<PetPending>>((ref) {
-  final host = ref.watch(activeHostProvider);
-  final hostPending = ref.watch(petHostPendingProvider);
-  final pending = ref.watch(pendingInteractionsProvider);
-  final focus = ref.watch(petFocusProvider);
-  final own = focus?.waitingKey;
-  final out = <PetPending>[];
-  final covered = <(HostRef, String)>{};
-  if (focus != null && own != null) {
-    final matched = hostPending
-        .where((p) => p.host == focus.host && p.sessionId == focus.sessionId && p.key == own)
-        .firstOrNull;
-    out.add(
-      PetPending(
-        host: focus.host,
-        sessionId: focus.sessionId,
-        key: own,
-        question: focus.waitingQuestion,
-        approvable: focus.waitingApprovable,
-        detail: matched?.detail,
-      ),
-    );
-    covered.add((focus.host, focus.sessionId));
-  }
-  for (final item in hostPending) {
-    if (focus != null && own != null && item.host == focus.host && item.sessionId == focus.sessionId && item.key == own) {
-      continue;
-    }
-    out.add(item);
-    covered.add((item.host, item.sessionId));
-  }
-  for (final MapEntry(:key, :value) in pending.entries) {
-    if (covered.contains((host, key))) continue;
-    out.add(
-      PetPending(
-        host: host,
-        sessionId: key,
-        key: value.name,
-        question: value == PendingKind.question,
-        approvable: false,
-        syntheticKey: true,
-      ),
-    );
-  }
-  return out;
-});
+// 2.0.0 iOS crash workaround: this provider's closure was the crash site
+// (pet_signals.dart:783, when evaluated from the pet/live-activity bridge on
+// the home screen). Pending pet prompts are disabled until the root cause is
+// fixed; all other pet signals stay as they were.
+final petPendingProvider = Provider<List<PetPending>>((ref) => const <PetPending>[]);
 
 /// A pet pack is being unpacked: the pet carries it in (docs/design/pets.md §4.2).
 final petCarryingProvider = NotifierProvider<FlagController, bool>(() => FlagController(false));
