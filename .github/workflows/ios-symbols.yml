@@ -1,0 +1,99 @@
+name: iOS symbols build
+
+# 用途：在 GitHub 的 macOS runner 上把 dsh-Go v2.0.0 源码编译成
+#   - 未签名 IPA（供 Windows 上 Sideloadly 重签）
+#   - Dart 符号文件 app.ios-arm64.symbols（用于符号化 Runner-*.ips）
+# 放到 fork 的 .github/workflows/ios-symbols.yml 后手动触发。
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "要构建的 git ref（留空 = 当前分支；填 v2.0.0 = 锁定 2.0.0 tag）"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      FLUTTER_VERSION: 3.47.7
+      FLUTTER_SHA256: dd9da574c3168460550117eb0e8dd0313ae934fabf64a82a6d557fff5fd1422e9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+
+      - name: Show the toolchain
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcodebuild -showsdks | grep -i iphone
+
+      - name: Restore Flutter SDK
+        id: flutter-sdk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/flutter-ios-sdk
+          key: ${{ runner.os }}-${{ runner.arch }}-flutter-${{ env.FLUTTER_VERSION }}-${{ env.FLUTTER_SHA256 }}
+
+      - name: Install Flutter
+        if: steps.flutter-sdk.outputs.cache-hit != 'true'
+        run: |
+          archive="flutter_macos_arm64_${FLUTTER_VERSION}-stable.zip"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" \
+            "https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/$archive"
+          echo "$FLUTTER_SHA256  $RUNNER_TEMP/$archive" | shasum -a 256 -c -
+          mkdir -p ~/flutter-ios-sdk
+          unzip -q "$RUNNER_TEMP/$archive" -x 'flutter/bin/cache/artifacts/engine/android-*/*' -d ~/flutter-ios-sdk
+
+      - name: Save Flutter SDK
+        if: steps.flutter-sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/flutter-ios-sdk
+          key: ${{ steps.flutter-sdk.outputs.cache-primary-key }}
+
+      - name: Put Flutter on PATH
+        run: echo "$HOME/flutter-ios-sdk/flutter/bin" >> "$GITHUB_PATH"
+
+      - name: Resolve dependencies
+        run: |
+          flutter --version
+          python3 app/tool/l10n_merge.py --no-gen
+          cd app
+          flutter pub get --enforce-lockfile
+          flutter gen-l10n
+
+      - name: Build unsigned with Dart symbols
+        working-directory: app
+        run: bash ../tooling/ios/build.sh --release --no-codesign --split-debug-info="$PWD/build/sym"
+
+      - name: Collect artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP="app/build/ios/iphoneos/Runner.app"
+          OUT="$RUNNER_TEMP/out"
+          mkdir -p "$OUT/sym" "$OUT/ipa/Payload"
+          cp -R app/build/sym/. "$OUT/sym/"
+          cp -R "$APP" "$OUT/ipa/Payload/"
+          cp "$APP/Frameworks/App.framework/App" "$OUT/App.framework.App"
+          (cd "$OUT/ipa" && /usr/bin/ditto -c -k --keepParent Payload "$OUT/dsh-go-2.0.0-unsigned.ipa")
+          echo "--- App.framework UUID (compare against f69814bd-1b36-d09e-0ba1-8312c0db62ca) ---"
+          xcrun dwarfdump --uuid "$APP/Frameworks/App.framework/App"
+          echo "--- symbols ---"
+          ls -la "$OUT/sym"
+          shasum -a 256 "$OUT/sym/"* "$OUT/App.framework.App" "$OUT/dsh-go-2.0.0-unsigned.ipa"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dsh-go-2.0.0-unsigned-symbols
+          path: ${{ runner.temp }}/out/
+          retention-days: 14
