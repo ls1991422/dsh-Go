@@ -61,3 +61,4 @@ task:
     ls -la artifacts/sym
   symbols_artifacts:
     path: "artifacts/**"
+# trigger: 1
