@@ -17,6 +17,10 @@ on:
         description: "runner label（默认 macos-26）"
         required: false
         default: "macos-26"
+      symbols_mode:
+        description: "split = --split-debug-info（官方布局不同）; extra = 仅 --save-debugging-info（保持官方布局）"
+        required: false
+        default: "split"
 
 permissions:
   contents: read
@@ -84,7 +88,17 @@ jobs:
 
       - name: Build unsigned with Dart symbols
         working-directory: app
-        run: bash ../tooling/ios/build.sh --release --no-codesign --split-debug-info="$PWD/build/sym"
+        run: |
+          set -euo pipefail
+          mkdir -p "$PWD/build/sym"
+          if [ "${{ inputs.symbols_mode }}" = "extra" ]; then
+            echo "mode=extra (no --dwarf-stack-traces; official code layout)"
+            bash ../tooling/ios/build.sh --release --no-codesign \
+              --extra-gen-snapshot-options="--save-debugging-info=$PWD/build/sym/app.ios-arm64.symbols"
+          else
+            echo "mode=split (--split-debug-info)"
+            bash ../tooling/ios/build.sh --release --no-codesign --split-debug-info="$PWD/build/sym"
+          fi
 
       - name: Collect artifacts
         shell: bash
@@ -92,8 +106,8 @@ jobs:
           set -euo pipefail
           APP="app/build/ios/iphoneos/Runner.app"
           OUT="$RUNNER_TEMP/out"
-          mkdir -p "$OUT/sym" "$OUT/ipa/Payload"
-          cp -R app/build/sym/. "$OUT/sym/"
+          mkdir -p "$OUT/sym" "$OUT/ipa/Payload" app/build/sym
+          cp -R app/build/sym/. "$OUT/sym/" || true
           cp -R "$APP" "$OUT/ipa/Payload/"
           cp "$APP/Frameworks/App.framework/App" "$OUT/App.framework.App"
           (cd "$OUT/ipa" && /usr/bin/ditto -c -k --keepParent Payload "$OUT/dsh-go-2.0.0-unsigned.ipa")
