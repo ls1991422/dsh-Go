@@ -254,8 +254,19 @@ class _PetHostState extends ConsumerState<_PetHost> {
   }
 
   @override
+  bool _bridgeStarted = false;
+
+  @override
   Widget build(BuildContext context) {
-    ref.listen<void>(petOverlayBridgeProvider, (_, _) {});
+    // 2.0.0 crash fix: starting the pet/live-activity provider chain during this
+    // first frame build crashes inside petPendingProvider (pet_signals.dart:783).
+    // Start the bridge after the frame instead.
+    if (!_bridgeStarted) {
+      _bridgeStarted = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) ref.read(petOverlayBridgeProvider);
+      });
+    }
     return const SizedBox.shrink();
   }
 }
