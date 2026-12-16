@@ -1,0 +1,38 @@
+name: Cirrus artifact relay
+
+# 这台 Windows 访问不了 api.cirrus-ci.com；由 GitHub 的 ubuntu runner 代为拉取
+# Cirrus 产物并转成 GitHub Actions artifact，再从 api.github.com 下载。
+
+on:
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "Cirrus artifact zip URL"
+        required: true
+        default: "https://api.cirrus-ci.com/v1/artifact/github/ls1991422/dsh-Go/ios-symbols/symbols.zip"
+
+permissions:
+  contents: read
+
+jobs:
+  relay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Download from Cirrus and unpack
+        run: |
+          set -euo pipefail
+          echo "GET ${{ inputs.url }}"
+          curl -fL --retry 4 --retry-delay 5 --max-time 900 -o "$RUNNER_TEMP/cirrus-symbols.zip" "${{ inputs.url }}"
+          ls -la "$RUNNER_TEMP/cirrus-symbols.zip"
+          mkdir -p "$RUNNER_TEMP/out"
+          cd "$RUNNER_TEMP/out"
+          if unzip -q "$RUNNER_TEMP/cirrus-symbols.zip"; then echo "unzipped"; else echo "not a zip, keeping raw"; cp "$RUNNER_TEMP/cirrus-symbols.zip" .; fi
+          find . -type f -printf '%p  %s bytes\n' | sort | head -60
+          file sym/* 2>/dev/null || true
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cirrus-symbols
+          path: ${{ runner.temp }}/out/
+          retention-days: 14
